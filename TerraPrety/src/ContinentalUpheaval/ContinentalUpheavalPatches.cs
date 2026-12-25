@@ -330,8 +330,8 @@ namespace TerraPrety.ContinentalUpheaval {
     public class MoreContinentalUpheavalPatches {
 
         public static MethodBase TargetMethod() {
-            var type = AccessTools.FirstInner(typeof(GenTerra), t => t.Name.Contains("<>c__DisplayClass34_0"));
-            var method = AccessTools.FirstMethod(type, m => m.Name.Contains("<generate>b__0"));
+            var type = AccessTools.FirstInner(typeof(GenTerra), t => AccessTools.Field(t, "mapsizeYm2") != null);
+            var method = AccessTools.FirstMethod(type, m => m.Name.Contains("<generate>b__") && m.GetParameters().Length == 3);
             return method;
         }
 
@@ -341,9 +341,8 @@ namespace TerraPrety.ContinentalUpheaval {
 
             int ldelemaCount = 0;
             int indexOfOceanicityComp = -1;
-            //var mapsizeField = AccessTools.Field(AccessTools.FirstInner(typeof(GenTerra), t => t.Name.Contains("<>c__DisplayClass34_0")), "mapsizeY");
-            var mapsizem2Field = AccessTools.Field(AccessTools.FirstInner(typeof(GenTerra), t => t.Name.Contains("<>c__DisplayClass34_0")), "mapsizeYm2");
-            //int indexMapsizeField = -1;
+            var displayClass = AccessTools.FirstInner(typeof(GenTerra), t => AccessTools.Field(t, "mapsizeYm2") != null);
+            var mapsizem2Field = AccessTools.Field(displayClass, "mapsizeYm2");
             int indexMapsizeM2Field = -1;
 
             for (int i = 0; i < codes.Count; i++) {
