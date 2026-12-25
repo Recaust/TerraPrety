@@ -1,0 +1,51 @@
+name: Build TerraPrety
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+
+      - name: Download Vintage Story v1.23.0-pre.5 server
+        run: |
+          mkdir -p vs
+          URL="https://cdn.vintagestory.at/gamefiles/unstable/vs_server_linux-x64_1.23.0-pre.5.tar.gz"
+          curl -fL "$URL" -o vs.tar.gz || {
+            URL=$(curl -sL "https://info.vintagestory.at/v1dot23" | grep -oE 'https://[^"]+vs_server_linux-x64_1\.23\.0-pre\.5\.tar\.gz' | head -n 1)
+            curl -fL "$URL" -o vs.tar.gz
+          }
+          tar -xzf vs.tar.gz -C vs
+
+      - name: Build and package
+        env:
+          VINTAGE_STORY: ${{ github.workspace }}/vs
+        run: |
+          CAKE=$(find . -maxdepth 3 -iname "*CakeBuild.csproj" | head -n 1)
+          if [ -n "$CAKE" ]; then
+            dotnet run --project "$CAKE" -- --configuration=Release
+            ZIP=$(find . -maxdepth 3 -not -path "./vs/*" -name "*.zip" | head -n 1)
+            cp "$ZIP" ./TerraPrety-1.23.0-pre.5.zip
+          else
+            CSPROJ=$(find . -maxdepth 3 -name "*.csproj" | head -n 1)
+            dotnet build "$CSPROJ" -c Release -o ./build_out
+            mkdir -p package
+            MOD_DIR=$(dirname "$(find . -maxdepth 3 -name "modinfo.json" | head -n 1)")
+            cp -r "$MOD_DIR"/modinfo.json "$MOD_DIR"/assets package/ 2>/dev/null || true
+            cp "$MOD_DIR"/modicon.png package/ 2>/dev/null || true
+            cp ./build_out/*TerraPrety*.dll package/
+            (cd package && zip -r ../TerraPrety-1.23.0-pre.5.zip .)
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TerraPrety-1.23.0-pre.5
+          path: TerraPrety-1.23.0-pre.5.zip
