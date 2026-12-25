@@ -1,0 +1,40 @@
+name: Dump GenTerra
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  dump:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Download v1.23.0-pre.5 and dump GenTerra
+        run: |
+          mkdir -p vs refs
+          URL="https://cdn.vintagestory.at/gamefiles/unstable/vs_server_linux-x64_1.23.0-pre.5.tar.gz"
+          curl -fL "$URL" -o vs.tar.gz || {
+            URL=$(curl -sL "https://info.vintagestory.at/v1dot23" | grep -oE 'https://[^"]+vs_server_linux-x64_1\.23\.0-pre\.5\.tar\.gz' | head -n 1)
+            curl -fL "$URL" -o vs.tar.gz
+          }
+          tar -xzf vs.tar.gz -C vs
+          cp vs/*.dll vs/Mods/*.dll vs/Lib/*.dll refs/ 2>/dev/null || true
+
+          dotnet tool install --global ilspycmd
+          export PATH="$HOME/.dotnet/tools:$PATH"
+          ilspycmd -t Vintagestory.ServerMods.GenTerra -r ./refs ./vs/Mods/VSEssentials.dll > ./GenTerra.cs
+          ilspycmd -il -t Vintagestory.ServerMods.GenTerra -r ./refs ./vs/Mods/VSEssentials.dll > ./GenTerra.il
+
+      - name: Commit dumps
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add GenTerra.cs GenTerra.il
+          git diff --cached --quiet || (git commit -m "Dump GenTerra C# and IL" && git push)
