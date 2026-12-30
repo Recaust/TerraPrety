@@ -1,4 +1,4 @@
-﻿using HarmonyLib;
+using HarmonyLib;
 using System;
 using System.Collections;
 using System.Collections.Generic;
@@ -174,14 +174,41 @@ namespace TerraPrety.ContinentalUpheaval {
             CoastMap.coastMapUpRight = -1;
             CoastMap.coastMapBotLeft = -1;
             CoastMap.coastMapBotRight = -1;
-            IntDataMap2D coastMap = chunks[0].MapChunk.MapRegion.ModMaps["TerraPretyCoastMap"];
-            if (coastMap != null) {
+            var modMaps = chunks[0].MapChunk.MapRegion.ModMaps;
+            if (modMaps != null && modMaps.TryGetValue("TerraPretyCoastMap", out IntDataMap2D coastMap) && coastMap != null) {
                 float hfac = (float)coastMap.InnerSize / regionChunkSize;
                 CoastMap.coastMapUpLeft = coastMap.GetUnpaddedInt((int)(rlX * hfac), (int)(rlZ * hfac));
                 CoastMap.coastMapUpRight = coastMap.GetUnpaddedInt((int)(rlX * hfac + hfac), (int)(rlZ * hfac));
                 CoastMap.coastMapBotLeft = coastMap.GetUnpaddedInt((int)(rlX * hfac), (int)(rlZ * hfac + hfac));
                 CoastMap.coastMapBotRight = coastMap.GetUnpaddedInt((int)(rlX * hfac + hfac), (int)(rlZ * hfac + hfac));
             }
+        }
+
+        [HarmonyPrefix]
+        [HarmonyPatch(typeof(GenTerra), nameof(GenTerra.GetWaterBlockId))]
+        public static bool GenTerraGetWaterBlockIdPrefix(GenTerra __instance, IMapRegion region, int worldX, int worldZ, float oceanicity, ref int __result) {
+            if (region?.ModMaps != null && region.ModMaps.TryGetValue("TerraPretyCoastMap", out IntDataMap2D coastMap) && coastMap != null) {
+                int regionChunkSize = TerraPretyModSystem.Sapi.WorldManager.RegionSize / GlobalConstants.ChunkSize;
+                int chunkX = Math.DivRem(worldX, GlobalConstants.ChunkSize, out int lX);
+                int chunkZ = Math.DivRem(worldZ, GlobalConstants.ChunkSize, out int lZ);
+                if (lX < 0) { lX += GlobalConstants.ChunkSize; chunkX--; }
+                if (lZ < 0) { lZ += GlobalConstants.ChunkSize; chunkZ--; }
+                int rlX = GameMath.Mod(chunkX, regionChunkSize);
+                int rlZ = GameMath.Mod(chunkZ, regionChunkSize);
+
+                float hfac = (float)coastMap.InnerSize / regionChunkSize;
+                int upLeft = coastMap.GetUnpaddedInt((int)(rlX * hfac), (int)(rlZ * hfac));
+                int upRight = coastMap.GetUnpaddedInt((int)(rlX * hfac + hfac), (int)(rlZ * hfac));
+                int botLeft = coastMap.GetUnpaddedInt((int)(rlX * hfac), (int)(rlZ * hfac + hfac));
+                int botRight = coastMap.GetUnpaddedInt((int)(rlX * hfac + hfac), (int)(rlZ * hfac + hfac));
+
+                const float chunkBlockDelta = 1.0f / GlobalConstants.ChunkSize;
+                float coastMapFactor = GameMath.BiLerp(upLeft, upRight, botLeft, botRight, lX * chunkBlockDelta, lZ * chunkBlockDelta);
+                float salinity = (float)Math.Round(coastMapFactor);
+                __result = salinity >= 1f ? __instance.gcfg.saltWaterBlockId : __instance.gcfg.waterBlockId;
+                return false;
+            }
+            return true;
         }
 
         [HarmonyTranspiler]
@@ -339,60 +366,34 @@ namespace TerraPrety.ContinentalUpheaval {
         public static IEnumerable<CodeInstruction> Transpiler(IEnumerable<CodeInstruction> instructions, ILGenerator ilGenerator) {
             var codes = new List<CodeInstruction>(instructions);
 
-            int ldelemaCount = 0;
-            int indexOfOceanicityComp = -1;
             var displayClass = AccessTools.FirstInner(typeof(GenTerra), t => AccessTools.Field(t, "mapsizeYm2") != null);
             var mapsizem2Field = AccessTools.Field(displayClass, "mapsizeYm2");
+            var startSampleMethod = AccessTools.Method(typeof(GenTerra), nameof(GenTerra.StartSampleDisplacedYThreshold));
             int indexMapsizeM2Field = -1;
 
             for (int i = 0; i < codes.Count; i++) {
-                if (ldelemaCount == 0 && codes[i].opcode == OpCodes.Ldelema) {
-                    ldelemaCount++;
-                    continue;
-                }
-
-                if (ldelemaCount == 1 && codes[i].opcode == OpCodes.Ldelema) {
-                    if (codes[i + 2].opcode == OpCodes.Ldc_R4) {
-                        ldelemaCount++;
-                        indexOfOceanicityComp = i + 1;
-                        continue;
+                if (codes[i].opcode == OpCodes.Ldfld && Equals(codes[i].operand, mapsizem2Field)) {
+                    for (int j = i + 1; j < codes.Count && j <= i + 3; j++) {
+                        if (codes[j].Calls(startSampleMethod)) {
+                            indexMapsizeM2Field = i + 1;
+                            break;
+                        }
+                    }
+                    if (indexMapsizeM2Field > -1) {
+                        break;
                     }
                 }
-
-                if (indexOfOceanicityComp > -1 && codes[i].opcode == OpCodes.Ldfld && (FieldInfo)codes[i].operand == mapsizem2Field) {
-                    indexMapsizeM2Field = i + 1;
-                    continue;
-                }
             }
-
-            var getSalinityMethod = AccessTools.Method(typeof(MoreContinentalUpheavalPatches), "getSalinityFor", [typeof(int), typeof(int), typeof(float)]);
-
-            var factorHeightmapAgainstOceanicity = new List<CodeInstruction> {
-                new CodeInstruction(OpCodes.Ldloc_0),
-                new CodeInstruction(OpCodes.Ldloc_1),
-                new CodeInstruction(OpCodes.Ldc_R4, 0.03125f),
-                new CodeInstruction(OpCodes.Call, getSalinityMethod)
-            };
 
             var sub64FromWorldHeight = new List<CodeInstruction> {
                 new CodeInstruction(OpCodes.Ldc_I4_S, 64),
                 new CodeInstruction(OpCodes.Sub)
             };
 
-            if (indexOfOceanicityComp > -1 && indexMapsizeM2Field > -1) {
+            if (indexMapsizeM2Field > -1) {
                 codes.InsertRange(indexMapsizeM2Field, sub64FromWorldHeight); //Sub 64 from the StartSampleDisplacedThreshold MapsizeM2
-                codes[indexOfOceanicityComp + 2].opcode = OpCodes.Bge_S;
-                codes.RemoveAt(indexOfOceanicityComp);
-                codes.InsertRange(indexOfOceanicityComp, factorHeightmapAgainstOceanicity);
             } else {
-                TerraPretyModSystem.Logger.Error("Transpiler on GenTerra's Generate Lambda Method has failed. Coastmap will be unable to determine the salinity of water.");
-                if (ldelemaCount < 1) {
-                    TerraPretyModSystem.Logger.Error("Could not locate first ldelema instruction.");
-                } else if (ldelemaCount < 2) {
-                    TerraPretyModSystem.Logger.Error("Could not find the second ldelema call. Only found " + ldelemaCount);
-                } else if (indexMapsizeM2Field == -1) {
-                    TerraPretyModSystem.Logger.Error("Could not locate the loading of the MapsizeM2 Field.");
-                }
+                TerraPretyModSystem.Logger.Error("Transpiler on GenTerra's Generate Lambda Method has failed. Could not locate mapsizeYm2 passed to StartSampleDisplacedYThreshold.");
             }
 
             return codes.AsEnumerable();
